@@ -43,13 +43,15 @@ reCAPTCHA has several variants and the React Native ecosystem has a package per 
 
 - **Invisible**: pure reCAPTCHA v3 — no UI, no friction
 - **Ref-based API**: `getToken(action, { signal })`, `isReady()`, `reset()`
+- **Provider + hook**: mount once, call `useReCaptcha().getToken()` from any screen
+- **Typed errors**: every rejection is a `ReCaptchaError` with a stable `code`
 - **AbortSignal support**: cancel in-flight token requests with the standard browser API
 - **reCAPTCHA Enterprise**: opt in with `useEnterprise`
 - **Secure defaults**: narrow `originWhitelist`, `mixedContentMode='never'`, `siteKey` shape validation
 - **Auto-recovery**: queues pre-ready calls, handles reload + retry
 - **Network error detection**: comprehensive offline/timeout handling with clear errors
 - **First-class TypeScript**: types ship with the package, no `@types/*` needed
-- **Tested**: 32 unit tests with controllable WebView mock; CI on every PR
+- **Tested**: 43 unit tests with controllable WebView mock; CI on every PR
 
 ## 📦 Installation
 
@@ -145,7 +147,7 @@ export default App;
 | `baseUrl` | `string` | Yes | — | Domain registered with reCAPTCHA Admin (e.g. `https://api.mydomain.com`). |
 | `action` | `string` | No | `'submit'` | Default action name. Can be overridden per `getToken()` call. |
 | `onVerify` | `(token, action) => void` | No | — | Fires on successful token generation. Receives the resolved action. |
-| `onError` | `(error: string) => void` | No | — | Fires on any reCAPTCHA error. |
+| `onError` | `(error: string, code: ReCaptchaErrorCode) => void` | No | — | Fires on any reCAPTCHA error. `code` is the same value as `ReCaptchaError.code`. |
 | `onLoadStart` | `() => void` | No | — | Fires when the WebView starts loading. |
 | `onLoadEnd` | `() => void` | No | — | Fires **once per load cycle** when the WebView finishes loading. |
 | `style` | `ViewStyle` | No | — | Style for the underlying `WebView`. |
@@ -165,23 +167,62 @@ export default App;
 | `isReady` | `() => boolean` | `true` if reCAPTCHA initialized successfully and no error is set. |
 | `reset` | `() => Promise<void>` | Reloads the underlying WebView. Rejects any in-flight or queued `getToken()` promises with a clear `RESET` error. Resolves once the reload completes. |
 
-### Error messages
+### Errors
 
-The component rejects `getToken()` promises with `Error` objects whose `.message` is one of:
+`getToken()` rejects with a `ReCaptchaError`. It extends `Error`, so existing `.message` checks keep working, and adds a stable `.code` you can switch on instead:
 
-| Message | When |
-|---------|------|
-| `'Network connection required. Please check your internet connection.'` | Offline, script load failure, init timeout |
-| `'reCAPTCHA initialization timed out. Please check your internet connection.'` | Queued request waited longer than `initializationTimeout` |
-| `'Token request timed out. Please try again.'` | In-flight request exceeded `tokenRequestTimeout` |
-| `'reCAPTCHA is not ready. Please wait and try again.'` | Called synchronously before initialization |
-| `'Invalid token received from reCAPTCHA.'` | Empty/malformed VERIFY payload |
-| `'Token request superseded by a newer request.'` | A newer `getToken()` started while this one was in-flight |
-| `'Token request cancelled: reCAPTCHA was reset.'` | `reset()` was called while this request was pending |
-| `'Token request was aborted.'` | Caller aborted via `AbortSignal` |
-| `'Invalid siteKey. …'` | `siteKey` failed shape validation |
+```tsx
+import { isReCaptchaError } from '@valture/react-native-recaptcha-v3';
+
+try {
+  const token = await recaptchaRef.current?.getToken('login');
+} catch (e) {
+  if (isReCaptchaError(e) && e.code === 'NETWORK_ERROR') showOfflineBanner();
+}
+```
+
+| `code` | Message | When |
+|--------|---------|------|
+| `NETWORK_ERROR` | `'Network connection required. Please check your internet connection.'` | Offline, script load failure, init timeout |
+| `INITIALIZATION_TIMEOUT` | `'reCAPTCHA initialization timed out. Please check your internet connection.'` | Queued request waited longer than `initializationTimeout` |
+| `TOKEN_REQUEST_TIMEOUT` | `'Token request timed out. Please try again.'` | In-flight request exceeded `tokenRequestTimeout` |
+| `NOT_READY` | `'reCAPTCHA is not ready. Please wait and try again.'` | Called synchronously before initialization |
+| `INVALID_TOKEN` | `'Invalid token received from reCAPTCHA.'` | Empty/malformed VERIFY payload |
+| `SUPERSEDED` | `'Token request superseded by a newer request.'` | A newer `getToken()` started while this one was in-flight |
+| `RESET` | `'Token request cancelled: reCAPTCHA was reset.'` | `reset()` was called while this request was pending |
+| `ABORTED` | `'Token request was aborted.'` | Caller aborted via `AbortSignal` |
+| `INVALID_SITE_KEY` | `'Invalid siteKey. …'` | `siteKey` failed shape validation |
+| `EXECUTION_ERROR` | Google's own message | `grecaptcha.execute()` failed (e.g. key/domain mismatch) |
 
 ## 🧰 Advanced usage
+
+### Provider + `useReCaptcha` hook
+
+Mount reCAPTCHA once near your app root and fetch tokens from any screen, with no ref to pass around. The provider takes the same props as the component and renders it hidden for you.
+
+```tsx
+import { ReCaptchaProvider, useReCaptcha } from '@valture/react-native-recaptcha-v3';
+
+export default function App() {
+  return (
+    <ReCaptchaProvider siteKey={SITE_KEY} baseUrl={BASE_URL}>
+      <Navigation />
+    </ReCaptchaProvider>
+  );
+}
+
+function LoginScreen() {
+  const { getToken } = useReCaptcha();
+
+  const onSubmit = async () => {
+    const token = await getToken('login');
+    // send token to your backend
+  };
+  // ...
+}
+```
+
+`useReCaptcha()` returns `{ getToken, isReady, reset }`, the same methods as the ref, and the object is stable across renders. Calls made before reCAPTCHA is ready are queued, exactly like the ref API.
 
 ### Cancel a token request with `AbortSignal`
 

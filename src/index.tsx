@@ -1,5 +1,7 @@
 import {
+  createContext,
   forwardRef,
+  useContext,
   useImperativeHandle,
   useRef,
   useState,
@@ -8,6 +10,7 @@ import {
   useMemo,
 } from 'react';
 import { StyleSheet, ViewStyle } from 'react-native';
+import type { ReactNode } from 'react';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 
 // Public defaults
@@ -44,6 +47,41 @@ const ERROR_MESSAGES = {
     'Invalid siteKey. Expected a Google reCAPTCHA v3 site key (alphanumeric, dashes, underscores).',
 } as const;
 
+/**
+ * Stable, machine-readable reason for a failure. Prefer matching on this over
+ * the human-readable message, which may be reworded between releases.
+ */
+export type ReCaptchaErrorCode =
+  | keyof typeof ERROR_MESSAGES
+  /** grecaptcha.execute() itself failed; `message` carries Google's reason. */
+  | 'EXECUTION_ERROR';
+
+/**
+ * Error used for every rejected `getToken()` promise. It is a normal `Error`
+ * (same `.message` as before), with an added `.code`.
+ */
+export class ReCaptchaError extends Error {
+  readonly code: ReCaptchaErrorCode;
+
+  constructor(code: ReCaptchaErrorCode, message?: string) {
+    super(
+      message ??
+        (code === 'EXECUTION_ERROR'
+          ? 'reCAPTCHA execution failed'
+          : ERROR_MESSAGES[code])
+    );
+    this.name = 'ReCaptchaError';
+    this.code = code;
+    // Keep `instanceof` working when compiled to ES5-style classes.
+    Object.setPrototypeOf(this, ReCaptchaError.prototype);
+  }
+}
+
+/** Type guard for errors thrown by this library. */
+export function isReCaptchaError(error: unknown): error is ReCaptchaError {
+  return error instanceof ReCaptchaError;
+}
+
 // Type definitions
 export interface GetTokenOptions {
   /** Optional AbortSignal to cancel an in-flight token request. */
@@ -55,7 +93,8 @@ export interface ReCaptchaProps {
   baseUrl: string;
   action?: string;
   onVerify?: (token: string, action: string) => void;
-  onError?: (error: string) => void;
+  /** Called with the error message and its stable `code`. */
+  onError?: (error: string, code: ReCaptchaErrorCode) => void;
   onLoadStart?: () => void;
   onLoadEnd?: () => void;
   style?: ViewStyle;
@@ -235,7 +274,7 @@ const ReCaptchaV3 = forwardRef<GoogleRecaptchaRefAttributes, ReCaptchaProps>(
 
         // Reject in-flight requests so callers don't hang until their own
         // timeout fires (bug fix: pending request leak on reset).
-        const resetError = new Error(ERROR_MESSAGES.RESET);
+        const resetError = new ReCaptchaError('RESET');
         if (tokenRequestRef.current) {
           safeReject(tokenRequestRef.current, resetError);
           tokenRequestRef.current = null;
@@ -254,19 +293,21 @@ const ReCaptchaV3 = forwardRef<GoogleRecaptchaRefAttributes, ReCaptchaProps>(
 
     // Handle errors
     const handleError = useCallback(
-      (error: string) => {
+      (error: string, code: ReCaptchaErrorCode) => {
         log('[ReCaptcha] Error:', error);
-        onError?.(error);
+        onError?.(error, code);
         setHasError(true);
 
         if (tokenRequestRef.current) {
-          safeReject(tokenRequestRef.current, new Error(error));
+          safeReject(tokenRequestRef.current, new ReCaptchaError(code, error));
           tokenRequestRef.current = null;
         }
 
         const pending = pendingRequests.current;
         pendingRequests.current = [];
-        pending.forEach((request) => safeReject(request, new Error(error)));
+        pending.forEach((request) =>
+          safeReject(request, new ReCaptchaError(code, error))
+        );
       },
       [onError, log]
     );
@@ -277,7 +318,7 @@ const ReCaptchaV3 = forwardRef<GoogleRecaptchaRefAttributes, ReCaptchaProps>(
     // a short fixed cap (which failed legitimate loads on slow networks).
     useEffect(() => {
       if (siteKeyInvalid) {
-        handleError(ERROR_MESSAGES.INVALID_SITE_KEY);
+        handleError(ERROR_MESSAGES.INVALID_SITE_KEY, 'INVALID_SITE_KEY');
         return;
       }
       if (!isReady && !hasError) {
@@ -286,7 +327,7 @@ const ReCaptchaV3 = forwardRef<GoogleRecaptchaRefAttributes, ReCaptchaProps>(
             log(
               '[ReCaptcha] Initialization timeout - no response from WebView, assuming network error'
             );
-            handleError(ERROR_MESSAGES.NETWORK_ERROR);
+            handleError(ERROR_MESSAGES.NETWORK_ERROR, 'NETWORK_ERROR');
           }
         }, initializationTimeout + WATCHDOG_GRACE_MS);
       }
@@ -333,17 +374,17 @@ const ReCaptchaV3 = forwardRef<GoogleRecaptchaRefAttributes, ReCaptchaProps>(
         signal?: AbortSignal
       ) => {
         if (hasError) {
-          reject(new Error(ERROR_MESSAGES.NETWORK_ERROR));
+          reject(new ReCaptchaError('NETWORK_ERROR'));
           return;
         }
 
         if (!isReady) {
-          reject(new Error(ERROR_MESSAGES.NOT_READY));
+          reject(new ReCaptchaError('NOT_READY'));
           return;
         }
 
         if (signal?.aborted) {
-          reject(new Error(ERROR_MESSAGES.ABORTED));
+          reject(new ReCaptchaError('ABORTED'));
           return;
         }
 
@@ -366,8 +407,11 @@ const ReCaptchaV3 = forwardRef<GoogleRecaptchaRefAttributes, ReCaptchaProps>(
           if (tokenRequestRef.current === request) {
             tokenRequestRef.current = null;
           }
-          safeReject(request, new Error(ERROR_MESSAGES.TOKEN_REQUEST_TIMEOUT));
-          onError?.(ERROR_MESSAGES.TOKEN_REQUEST_TIMEOUT);
+          safeReject(request, new ReCaptchaError('TOKEN_REQUEST_TIMEOUT'));
+          onError?.(
+            ERROR_MESSAGES.TOKEN_REQUEST_TIMEOUT,
+            'TOKEN_REQUEST_TIMEOUT'
+          );
         }, tokenRequestTimeout);
 
         if (signal) {
@@ -375,7 +419,7 @@ const ReCaptchaV3 = forwardRef<GoogleRecaptchaRefAttributes, ReCaptchaProps>(
             if (tokenRequestRef.current === request) {
               tokenRequestRef.current = null;
             }
-            safeReject(request, new Error(ERROR_MESSAGES.ABORTED));
+            safeReject(request, new ReCaptchaError('ABORTED'));
           };
           signal.addEventListener('abort', request.abortHandler);
         }
@@ -384,7 +428,7 @@ const ReCaptchaV3 = forwardRef<GoogleRecaptchaRefAttributes, ReCaptchaProps>(
         // gets an accurate reason instead of TOKEN_REQUEST_TIMEOUT.
         const previous = tokenRequestRef.current;
         if (previous) {
-          safeReject(previous, new Error(ERROR_MESSAGES.SUPERSEDED));
+          safeReject(previous, new ReCaptchaError('SUPERSEDED'));
         }
         tokenRequestRef.current = request;
 
@@ -477,12 +521,12 @@ const ReCaptchaV3 = forwardRef<GoogleRecaptchaRefAttributes, ReCaptchaProps>(
             const signal = options?.signal;
 
             if (signal?.aborted) {
-              reject(new Error(ERROR_MESSAGES.ABORTED));
+              reject(new ReCaptchaError('ABORTED'));
               return;
             }
 
             if (hasError) {
-              reject(new Error(ERROR_MESSAGES.NETWORK_ERROR));
+              reject(new ReCaptchaError('NETWORK_ERROR'));
               return;
             }
 
@@ -500,7 +544,7 @@ const ReCaptchaV3 = forwardRef<GoogleRecaptchaRefAttributes, ReCaptchaProps>(
                   pendingRequests.current.splice(index, 1);
                   safeReject(
                     request,
-                    new Error(ERROR_MESSAGES.INITIALIZATION_TIMEOUT)
+                    new ReCaptchaError('INITIALIZATION_TIMEOUT')
                   );
                 }
               }, initializationTimeout);
@@ -511,7 +555,7 @@ const ReCaptchaV3 = forwardRef<GoogleRecaptchaRefAttributes, ReCaptchaProps>(
                   if (index !== -1) {
                     pendingRequests.current.splice(index, 1);
                   }
-                  safeReject(request, new Error(ERROR_MESSAGES.ABORTED));
+                  safeReject(request, new ReCaptchaError('ABORTED'));
                 };
                 signal.addEventListener('abort', request.abortHandler);
               }
@@ -526,7 +570,14 @@ const ReCaptchaV3 = forwardRef<GoogleRecaptchaRefAttributes, ReCaptchaProps>(
         isReady: () => isReady && !hasError,
         reset: () => reset(),
       }),
-      [action, isReady, hasError, initializationTimeout, executeReCaptcha, reset]
+      [
+        action,
+        isReady,
+        hasError,
+        initializationTimeout,
+        executeReCaptcha,
+        reset,
+      ]
     );
 
     // HTML content - memoized so it isn't rebuilt on every render.
@@ -699,7 +750,7 @@ const ReCaptchaV3 = forwardRef<GoogleRecaptchaRefAttributes, ReCaptchaProps>(
                   tokenRequestRef.current = null;
                 }
               } else {
-                handleError(ERROR_MESSAGES.INVALID_TOKEN);
+                handleError(ERROR_MESSAGES.INVALID_TOKEN, 'INVALID_TOKEN');
               }
               break;
 
@@ -709,16 +760,16 @@ const ReCaptchaV3 = forwardRef<GoogleRecaptchaRefAttributes, ReCaptchaProps>(
 
             case 'ERROR':
             case 'LOAD_ERROR':
-              handleError(
-                data.type === 'LOAD_ERROR'
-                  ? ERROR_MESSAGES.NETWORK_ERROR
-                  : data.error || ERROR_MESSAGES.NETWORK_ERROR
-              );
+              if (data.type === 'ERROR' && data.error) {
+                handleError(data.error, 'EXECUTION_ERROR');
+              } else {
+                handleError(ERROR_MESSAGES.NETWORK_ERROR, 'NETWORK_ERROR');
+              }
               break;
           }
         } catch (error) {
           log('[ReCaptcha] Failed to parse message:', error);
-          handleError('Failed to parse reCAPTCHA response');
+          handleError('Failed to parse reCAPTCHA response', 'INVALID_TOKEN');
         }
       },
       [onVerify, handleError, log, action]
@@ -726,7 +777,7 @@ const ReCaptchaV3 = forwardRef<GoogleRecaptchaRefAttributes, ReCaptchaProps>(
 
     // Handle WebView errors
     const handleWebViewError = useCallback(() => {
-      handleError(ERROR_MESSAGES.NETWORK_ERROR);
+      handleError(ERROR_MESSAGES.NETWORK_ERROR, 'NETWORK_ERROR');
     }, [handleError]);
 
     const handleLoadStart = useCallback(() => {
@@ -834,6 +885,68 @@ const styles = StyleSheet.create({
   webview: {
     backgroundColor: 'transparent',
   },
+  hidden: {
+    position: 'absolute',
+    width: 0,
+    height: 0,
+    opacity: 0,
+    zIndex: -1,
+  },
 });
+
+// ---------------------------------------------------------------------------
+// Provider + hook: mount reCAPTCHA once near the app root, then call
+// `useReCaptcha().getToken()` from any screen without threading a ref around.
+// ---------------------------------------------------------------------------
+
+export type ReCaptchaContextValue = GoogleRecaptchaRefAttributes;
+
+const ReCaptchaContext = createContext<ReCaptchaContextValue | null>(null);
+
+export interface ReCaptchaProviderProps extends ReCaptchaProps {
+  children?: ReactNode;
+}
+
+export function ReCaptchaProvider({
+  children,
+  containerStyle,
+  ...props
+}: ReCaptchaProviderProps) {
+  const recaptchaRef = useRef<GoogleRecaptchaRefAttributes>(null);
+
+  const value = useMemo<ReCaptchaContextValue>(
+    () => ({
+      getToken: (action, options) =>
+        recaptchaRef.current
+          ? recaptchaRef.current.getToken(action, options)
+          : Promise.reject(new ReCaptchaError('NOT_READY')),
+      isReady: () => recaptchaRef.current?.isReady() ?? false,
+      reset: () => recaptchaRef.current?.reset() ?? Promise.resolve(),
+    }),
+    []
+  );
+
+  return (
+    <ReCaptchaContext.Provider value={value}>
+      {children}
+      <ReCaptchaV3
+        ref={recaptchaRef}
+        containerStyle={containerStyle ?? styles.hidden}
+        {...props}
+      />
+    </ReCaptchaContext.Provider>
+  );
+}
+
+/** Access the reCAPTCHA instance mounted by the nearest `ReCaptchaProvider`. */
+export function useReCaptcha(): ReCaptchaContextValue {
+  const ctx = useContext(ReCaptchaContext);
+  if (!ctx) {
+    throw new Error(
+      'useReCaptcha() must be used inside a <ReCaptchaProvider>.'
+    );
+  }
+  return ctx;
+}
 
 export default ReCaptchaV3;
