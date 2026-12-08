@@ -5,8 +5,9 @@ An Expo app that shows `ReCaptchaProvider`, `useReCaptcha()`, typed error codes 
 ```bash
 cd example
 npm install
-cp .env.example .env   # add your v3 site key and the domain it's registered for
-npm start              # then press i / a, or scan the QR code with Expo Go
+npm start   # then press i / a, or scan the QR code with Expo Go
 ```
+
+It works out of the box with a public demo key registered for `smitvalture.in`. To use your own key, copy `.env.example` to `.env` and fill it in.
 
 `react-native-webview` ships with Expo Go, so you don't need a custom dev build.
