@@ -88,7 +88,7 @@ describe('getToken happy path', () => {
     expect(wv.injectJavaScript).toHaveBeenCalled();
     const injected = wv.injectJavaScript.mock.calls.pop()![0] as string;
     expect(injected).toContain(TEST_SITE_KEY);
-    expect(injected).toContain("action: 'checkout'");
+    expect(injected).toContain('action: "checkout"');
   });
 });
 

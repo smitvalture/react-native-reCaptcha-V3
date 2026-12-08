@@ -16,15 +16,17 @@ const INITIALIZATION_TIMEOUT = 30000; // 30 seconds
 const TOKEN_REQUEST_TIMEOUT = 15000; // 15 seconds
 
 // Internal tuning
-const NETWORK_DETECTION_TIMEOUT_MS = 8000;
 const FORCE_READY_DELAY_MS = 1000;
-const SCRIPT_MAX_LOAD_TIME_MS = 3000;
-const SCRIPT_LOAD_TIMEOUT_MS = 10000;
-const SCRIPT_READY_TIMEOUT_MS = 5000;
-const SCRIPT_CHECK_INTERVAL_MS = 200;
+// Native-side watchdog fires this long after the in-WebView deadline, so the
+// WebView's own (more specific) LOAD_ERROR wins when it is able to report.
+const WATCHDOG_GRACE_MS = 1000;
+// Floor for the grecaptcha.ready() wait once the loader script has arrived.
+const MIN_READY_WAIT_MS = 1000;
 
 // Site keys are alphanumeric with - and _; reCAPTCHA keys are typically 40 chars
 const SITE_KEY_PATTERN = /^[A-Za-z0-9_-]{20,80}$/;
+// Characters Google accepts in a reCAPTCHA v3 action name.
+const ACTION_PATTERN = /^[A-Za-z0-9/_]+$/;
 
 // Error messages
 const ERROR_MESSAGES = {
@@ -269,9 +271,10 @@ const ReCaptchaV3 = forwardRef<GoogleRecaptchaRefAttributes, ReCaptchaProps>(
       [onError, log]
     );
 
-    // Initialize timeout - also detects if LOAD_ERROR never comes from WebView.
-    // Cap detection at NETWORK_DETECTION_TIMEOUT_MS so we fail fast on network
-    // issues regardless of the user-supplied initializationTimeout.
+    // Watchdog for a WebView that never reports READY or LOAD_ERROR. Real
+    // offline failures are reported quickly by the script's onerror; this only
+    // covers a silent WebView, so it honours initializationTimeout instead of
+    // a short fixed cap (which failed legitimate loads on slow networks).
     useEffect(() => {
       if (siteKeyInvalid) {
         handleError(ERROR_MESSAGES.INVALID_SITE_KEY);
@@ -285,7 +288,7 @@ const ReCaptchaV3 = forwardRef<GoogleRecaptchaRefAttributes, ReCaptchaProps>(
             );
             handleError(ERROR_MESSAGES.NETWORK_ERROR);
           }
-        }, Math.min(initializationTimeout, NETWORK_DETECTION_TIMEOUT_MS));
+        }, initializationTimeout + WATCHDOG_GRACE_MS);
       }
       return () => {
         if (initializationTimeoutRef.current) {
@@ -385,9 +388,14 @@ const ReCaptchaV3 = forwardRef<GoogleRecaptchaRefAttributes, ReCaptchaProps>(
         }
         tokenRequestRef.current = request;
 
-        // Inject JavaScript. siteKey is regex-validated above, but escape
-        // action anyway since it's user-supplied.
-        const escapedAction = customAction.replace(/'/g, "\\'");
+        // Inject JavaScript. JSON.stringify produces a safe JS string literal
+        // for any input (quotes, backslashes, newlines), so a user-supplied
+        // action can never break out of the injected code.
+        if (!ACTION_PATTERN.test(customAction)) {
+          log(
+            `[ReCaptcha] Warning: action "${customAction}" contains characters Google does not allow (use A-Z, a-z, 0-9, / and _).`
+          );
+        }
         const execCall = useEnterprise
           ? 'window.grecaptcha.enterprise.execute'
           : 'window.grecaptcha.execute';
@@ -398,7 +406,7 @@ const ReCaptchaV3 = forwardRef<GoogleRecaptchaRefAttributes, ReCaptchaProps>(
           (function() {
             try {
               if (${execCheck}) {
-                ${execCall}('${siteKey}', { action: '${escapedAction}' })
+                ${execCall}(${JSON.stringify(siteKey)}, { action: ${JSON.stringify(customAction)} })
                   .then(function(token) {
                     if (token && typeof token === 'string' && token.length > 0) {
                       window.ReactNativeWebView.postMessage(
@@ -431,7 +439,15 @@ const ReCaptchaV3 = forwardRef<GoogleRecaptchaRefAttributes, ReCaptchaProps>(
 
         webViewRef.current?.injectJavaScript(jsCode);
       },
-      [isReady, hasError, siteKey, tokenRequestTimeout, onError, useEnterprise]
+      [
+        isReady,
+        hasError,
+        siteKey,
+        tokenRequestTimeout,
+        onError,
+        useEnterprise,
+        log,
+      ]
     );
 
     // Process pending requests when ready
@@ -536,9 +552,8 @@ const ReCaptchaV3 = forwardRef<GoogleRecaptchaRefAttributes, ReCaptchaProps>(
           <script>
             var testMode = ${testMode};
             var scriptLoadTimeout;
-            var checkInterval;
             var scriptStartTime = Date.now();
-            var maxLoadTime = ${SCRIPT_MAX_LOAD_TIME_MS};
+            var loadTimeoutMs = ${initializationTimeout};
             var loadErrorSent = false;
 
             function sendMessage(type, data) {
@@ -552,7 +567,6 @@ const ReCaptchaV3 = forwardRef<GoogleRecaptchaRefAttributes, ReCaptchaProps>(
               loadErrorSent = true;
 
               if (scriptLoadTimeout) clearTimeout(scriptLoadTimeout);
-              if (checkInterval) clearInterval(checkInterval);
               if (testMode) {
                 sendMessage('DEBUG', { message: '[WebView] ' + reason });
               }
@@ -565,18 +579,21 @@ const ReCaptchaV3 = forwardRef<GoogleRecaptchaRefAttributes, ReCaptchaProps>(
                   sendMessage('DEBUG', { message: '[WebView] Calling grecaptcha.ready...' });
                 }
                 try {
+                  // The loader can arrive quickly while the main bundle is
+                  // still downloading, so wait for whatever is left of the
+                  // overall deadline instead of a short fixed window.
+                  var readyWait = Math.max(loadTimeoutMs - (Date.now() - scriptStartTime), ${MIN_READY_WAIT_MS});
                   var readyTimeout = setTimeout(function() {
                     if (!loadErrorSent) {
                       sendLoadError('grecaptcha.ready callback timeout');
                     }
-                  }, ${SCRIPT_READY_TIMEOUT_MS});
+                  }, readyWait);
 
                   ${readyCall}(function() {
                     clearTimeout(readyTimeout);
 
                     if (${executeCheck}) {
                       if (scriptLoadTimeout) clearTimeout(scriptLoadTimeout);
-                      if (checkInterval) clearInterval(checkInterval);
                       if (testMode) {
                         sendMessage('DEBUG', { message: '[WebView] reCAPTCHA ready callback fired, sending READY message' });
                       }
@@ -597,41 +614,15 @@ const ReCaptchaV3 = forwardRef<GoogleRecaptchaRefAttributes, ReCaptchaProps>(
               }
             }
 
-            checkInterval = setInterval(function() {
-              if (loadErrorSent) {
-                clearInterval(checkInterval);
-                return;
-              }
-
-              var elapsed = Date.now() - scriptStartTime;
-
-              if (elapsed >= maxLoadTime) {
-                if (typeof window.grecaptcha === 'undefined') {
-                  sendLoadError('reCAPTCHA script failed to load after ' + (elapsed / 1000) + ' seconds');
-                } else if (!(${executeCheck})) {
-                  if (!(${readyCheck})) {
-                    sendLoadError('reCAPTCHA script incomplete - ready function missing');
-                  } else {
-                    initializeRecaptcha();
-                    setTimeout(function() {
-                      if (!loadErrorSent && !(${executeCheck})) {
-                        sendLoadError('reCAPTCHA script incomplete after ' + ((elapsed + 2000) / 1000) + ' seconds');
-                      }
-                    }, 2000);
-                  }
-                }
-              }
-            }, ${SCRIPT_CHECK_INTERVAL_MS});
-
             scriptLoadTimeout = setTimeout(function() {
               if (!loadErrorSent) {
                 if (typeof window.grecaptcha === 'undefined') {
-                  sendLoadError('reCAPTCHA script load timeout after ${SCRIPT_LOAD_TIMEOUT_MS / 1000} seconds');
+                  sendLoadError('reCAPTCHA script load timeout after ' + (loadTimeoutMs / 1000) + ' seconds');
                 } else if (!(${executeCheck})) {
-                  sendLoadError('reCAPTCHA script incomplete after ${SCRIPT_LOAD_TIMEOUT_MS / 1000} seconds');
+                  sendLoadError('reCAPTCHA script incomplete after ' + (loadTimeoutMs / 1000) + ' seconds');
                 }
               }
-            }, ${SCRIPT_LOAD_TIMEOUT_MS});
+            }, loadTimeoutMs);
 
             window.addEventListener('error', function(e) {
               if (loadErrorSent) return;
@@ -654,7 +645,6 @@ const ReCaptchaV3 = forwardRef<GoogleRecaptchaRefAttributes, ReCaptchaProps>(
 
             function handleScriptLoad() {
               if (scriptLoadTimeout) { clearTimeout(scriptLoadTimeout); scriptLoadTimeout = null; }
-              if (checkInterval) { clearInterval(checkInterval); checkInterval = null; }
               if (testMode) {
                 sendMessage('DEBUG', { message: '[WebView] Script onload fired - reCAPTCHA script loaded' });
               }
@@ -679,7 +669,7 @@ const ReCaptchaV3 = forwardRef<GoogleRecaptchaRefAttributes, ReCaptchaProps>(
         </body>
       </html>
     `;
-    }, [siteKey, testMode, useEnterprise]);
+    }, [siteKey, testMode, useEnterprise, initializationTimeout]);
 
     // Handle messages
     const handleMessage = useCallback(

@@ -198,3 +198,78 @@ describe('Bug #5: superseded requests get SUPERSEDED, not TOKEN_REQUEST_TIMEOUT'
     await expect(second).resolves.toBe('second-token');
   });
 });
+
+describe('Bug #6: slow networks are not reported as network errors', () => {
+  it('waits for initializationTimeout instead of a fixed 8s cap', () => {
+    jest.useFakeTimers();
+    try {
+      const onError = jest.fn();
+
+      render(
+        <ReCaptcha
+          siteKey={TEST_SITE_KEY}
+          baseUrl={TEST_BASE_URL}
+          initializationTimeout={20000}
+          onError={onError}
+        />
+      );
+
+      act(() => {
+        getWebView().props.onLoadStart?.();
+      });
+
+      // Previously failed at 8s even though the script was still loading.
+      act(() => {
+        jest.advanceTimersByTime(10000);
+      });
+      expect(onError).not.toHaveBeenCalled();
+
+      // A WebView that stays silent past the deadline is still reported.
+      act(() => {
+        jest.advanceTimersByTime(12000);
+      });
+      expect(onError).toHaveBeenCalledWith(
+        expect.stringMatching(/network connection required/i)
+      );
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('uses initializationTimeout as the in-WebView load deadline', () => {
+    render(
+      <ReCaptcha
+        siteKey={TEST_SITE_KEY}
+        baseUrl={TEST_BASE_URL}
+        initializationTimeout={45000}
+      />
+    );
+
+    const props = getWebView().props as unknown as {
+      source: { html: string };
+    };
+    const html = props.source.html;
+    expect(html).toContain('var loadTimeoutMs = 45000;');
+    // The old fixed 3-second "script not loaded yet" cutoff is gone.
+    expect(html).not.toContain('checkInterval');
+  });
+});
+
+describe('Bug #7: action is injected as a safe JS string literal', () => {
+  it('escapes quotes, backslashes and newlines in the action', () => {
+    const ref = createRef<GoogleRecaptchaRefAttributes>();
+
+    render(
+      <ReCaptcha ref={ref} siteKey={TEST_SITE_KEY} baseUrl={TEST_BASE_URL} />
+    );
+    loadAndReady();
+
+    const nasty = "a\\'); alert(1); //\nb";
+    ref.current!.getToken(nasty).catch(() => {});
+
+    const calls = getWebView().injectJavaScript.mock.calls;
+    const js: string = calls[calls.length - 1][0];
+    expect(js).toContain(`{ action: ${JSON.stringify(nasty)} }`);
+    expect(js).toContain(`execute(${JSON.stringify(TEST_SITE_KEY)}`);
+  });
+});
