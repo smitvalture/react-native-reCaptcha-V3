@@ -336,6 +336,14 @@ Send the token to Google's [siteverify](https://developers.google.com/recaptcha/
 - **HTTP content on Android fails to load** — `mixedContentMode` defaults to `'never'`. Pass `mixedContentMode="compatibility"` if you genuinely need to mix HTTP into the HTTPS WebView (not recommended for a security component).
 - **Set `testMode={true}`** to log every WebView message to the console.
 
+## 📱 Example app
+
+[`example/`](./example) is an Expo app that demos the Provider + hook, error codes, `AbortSignal` and `reset()`. It runs in Expo Go:
+
+```bash
+cd example && npm install && cp .env.example .env && npm start
+```
+
 ## 🤝 Contributing
 
 Contributions welcome — see [CONTRIBUTING.md](./CONTRIBUTING.md). Bug reports and feature requests go in [Issues](https://github.com/smitvalture/react-native-recaptcha-v3/issues).
