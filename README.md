@@ -150,7 +150,7 @@ export default App;
 | `onLoadEnd` | `() => void` | No | — | Fires **once per load cycle** when the WebView finishes loading. |
 | `style` | `ViewStyle` | No | — | Style for the underlying `WebView`. |
 | `containerStyle` | `ViewStyle` | No | — | Style for the wrapping container. |
-| `initializationTimeout` | `number` | No | `30000` | Timeout (ms) for queued pre-ready `getToken()` calls. |
+| `initializationTimeout` | `number` | No | `30000` | How long (ms) to wait for reCAPTCHA to load before reporting a network error, and for queued pre-ready `getToken()` calls. Offline failures are still reported immediately. |
 | `tokenRequestTimeout` | `number` | No | `15000` | Timeout (ms) for in-flight token requests. |
 | `testMode` | `boolean` | No | `false` | Enable verbose `console.log` for debugging. |
 | `useEnterprise` | `boolean` | No | `false` | Use the reCAPTCHA Enterprise endpoint. |
