@@ -1,0 +1,23 @@
+{
+  "expo": {
+    "name": "reCAPTCHA v3 Example",
+    "slug": "react-native-recaptcha-v3-example",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "dev.valture.recaptchav3.example"
+    },
+    "android": {
+      "package": "dev.valture.recaptchav3.example",
+      "adaptiveIcon": {
+        "backgroundColor": "#0B1020",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      }
+    }
+  }
+}
