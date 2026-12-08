@@ -143,7 +143,8 @@ describe('error handling', () => {
     fireWebViewError();
 
     expect(onError).toHaveBeenCalledWith(
-      expect.stringMatching(/network connection/i)
+      expect.stringMatching(/network connection/i),
+      'NETWORK_ERROR'
     );
   });
 
@@ -175,7 +176,8 @@ describe('siteKey validation', () => {
     );
 
     expect(onError).toHaveBeenCalledWith(
-      expect.stringMatching(/invalid sitekey/i)
+      expect.stringMatching(/invalid sitekey/i),
+      'INVALID_SITE_KEY'
     );
   });
 

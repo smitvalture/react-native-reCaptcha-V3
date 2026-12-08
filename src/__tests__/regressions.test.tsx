@@ -229,7 +229,8 @@ describe('Bug #6: slow networks are not reported as network errors', () => {
         jest.advanceTimersByTime(12000);
       });
       expect(onError).toHaveBeenCalledWith(
-        expect.stringMatching(/network connection required/i)
+        expect.stringMatching(/network connection required/i),
+        'NETWORK_ERROR'
       );
     } finally {
       jest.useRealTimers();
