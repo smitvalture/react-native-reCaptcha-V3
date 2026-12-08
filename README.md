@@ -5,6 +5,7 @@
 [![CI](https://github.com/smitvalture/react-native-recaptcha-v3/actions/workflows/ci.yml/badge.svg)](https://github.com/smitvalture/react-native-recaptcha-v3/actions/workflows/ci.yml)
 [![types](https://img.shields.io/npm/types/%40valture%2Freact-native-recaptcha-v3)](https://www.npmjs.com/package/@valture/react-native-recaptcha-v3)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![Try it on Expo Snack](https://img.shields.io/badge/Try%20it%20on-Expo%20Snack-4630EB?logo=expo&logoColor=white)](https://snack.expo.dev/?name=react-native-recaptcha-v3%20demo&description=Invisible%20reCAPTCHA%20v3%20in%20React%20Native%3A%20Provider%20%2B%20useReCaptcha%20hook%2C%20typed%20errors%2C%20AbortSignal&dependencies=%40valture%2Freact-native-recaptcha-v3%2Creact-native-webview%2Cexpo-status-bar&platform=ios&supportedPlatforms=ios%2Candroid%2Cmydevice&theme=dark&files=%7B%22App.tsx%22%3A%20%7B%22type%22%3A%20%22CODE%22%2C%20%22url%22%3A%20%22https%3A%2F%2Fraw.githubusercontent.com%2Fsmitvalture%2Freact-native-reCaptcha-V3%2Fmain%2Fexample%2FApp.tsx%22%7D%7D)
 
 A lightweight, **actively maintained** React Native component for **Google reCAPTCHA v3 (score-based, invisible)**. Zero user interaction, ref-based API, full TypeScript types, supports reCAPTCHA Enterprise and `AbortSignal`.
 
@@ -338,10 +339,12 @@ Send the token to Google's [siteverify](https://developers.google.com/recaptcha/
 
 ## 📱 Example app
 
-[`example/`](./example) is an Expo app that demos the Provider + hook, error codes, `AbortSignal` and `reset()`. It runs in Expo Go:
+**[▶ Try it live on Expo Snack](https://snack.expo.dev/?name=react-native-recaptcha-v3%20demo&description=Invisible%20reCAPTCHA%20v3%20in%20React%20Native%3A%20Provider%20%2B%20useReCaptcha%20hook%2C%20typed%20errors%2C%20AbortSignal&dependencies=%40valture%2Freact-native-recaptcha-v3%2Creact-native-webview%2Cexpo-status-bar&platform=ios&supportedPlatforms=ios%2Candroid%2Cmydevice&theme=dark&files=%7B%22App.tsx%22%3A%20%7B%22type%22%3A%20%22CODE%22%2C%20%22url%22%3A%20%22https%3A%2F%2Fraw.githubusercontent.com%2Fsmitvalture%2Freact-native-reCaptcha-V3%2Fmain%2Fexample%2FApp.tsx%22%7D%7D)**: it runs in iOS and Android emulators in your browser, or on your phone through Expo Go. It uses a demo site key, so it works with no setup.
+
+[`example/`](./example) is the same app. It loads the library from `src/` for local development:
 
 ```bash
-cd example && npm install && cp .env.example .env && npm start
+cd example && npm install && npm start
 ```
 
 ## 🤝 Contributing

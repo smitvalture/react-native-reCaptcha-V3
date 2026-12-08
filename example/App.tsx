@@ -14,9 +14,13 @@ import {
   useReCaptcha,
 } from '@valture/react-native-recaptcha-v3';
 
-const SITE_KEY = process.env.EXPO_PUBLIC_RECAPTCHA_SITE_KEY ?? '';
-const BASE_URL =
-  process.env.EXPO_PUBLIC_RECAPTCHA_BASE_URL ?? 'https://example.com';
+// Public demo key, registered only for smitvalture.in. Site keys are public by
+// design; set the EXPO_PUBLIC_* vars in example/.env to use your own.
+const DEMO_SITE_KEY = '6LdAxEIuAAAAAJLYzvsJZQOkGskm4JbTllHK2e5k';
+const DEMO_BASE_URL = 'https://smitvalture.in';
+
+const SITE_KEY = process.env.EXPO_PUBLIC_RECAPTCHA_SITE_KEY || DEMO_SITE_KEY;
+const BASE_URL = process.env.EXPO_PUBLIC_RECAPTCHA_BASE_URL || DEMO_BASE_URL;
 
 type LogEntry = { id: number; ok: boolean; title: string; detail: string };
 
@@ -116,12 +120,6 @@ function Demo() {
           <Text style={styles.meta} numberOfLines={1}>
             baseUrl {BASE_URL}
           </Text>
-          {!SITE_KEY && (
-            <Text style={styles.warning}>
-              Set EXPO_PUBLIC_RECAPTCHA_SITE_KEY in example/.env to get real
-              tokens.
-            </Text>
-          )}
         </View>
 
         <Pressable
@@ -238,7 +236,6 @@ const styles = StyleSheet.create({
   dot: { width: 8, height: 8, borderRadius: 4, marginRight: 8 },
   pillText: { color: '#F8FAFC', fontSize: 13, fontWeight: '600' },
   meta: { color: '#64748B', fontSize: 13, marginTop: 10 },
-  warning: { color: '#FBBF24', fontSize: 13, marginTop: 10, lineHeight: 18 },
   primary: {
     marginTop: 24,
     height: 56,
